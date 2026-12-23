@@ -29,6 +29,9 @@ when GraphQL is low.
   from CI flakes.
 - Read `.macroscope/check-run-agents/*.md` if present before replying to
   Macroscope findings.
+- Devin's check passes even when it reviewed nothing. If its description says
+  `Full review skipped`, the PR has no Devin review: say so when you report,
+  and never call it reviewed.
 - CodeRabbit is advisory: fix real bugs it catches, but never wait for it or
   hold a merge on it.
 - Dismiss false positives or low-value asks with a written reason and resolve

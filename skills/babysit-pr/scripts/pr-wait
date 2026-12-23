@@ -11,7 +11,7 @@ Progress and errors that do not end the run go to stderr.
 --until
   green       required checks passed on the current head (every CI check when
               the base branch requires none)
-  ready      green, Greptile or Macroscope reviewed the current head, and no
+  ready      green, Greptile, Macroscope, or Devin reviewed the current head, and no
               review thread is unresolved (default)
   any-change  stop after the first poll that prints an event
 
@@ -19,7 +19,8 @@ Exit codes
   0  the --until condition is met, or the PR merged
   1  the condition cannot be met without action: a required check failed, the
      branch conflicts with its base, the PR closed, `ready` is blocked by
-     unresolved threads or a BEHIND branch, or GitHub stayed unreachable
+     unresolved threads, a BEHIND branch, or a bot that skipped its review, or
+     GitHub stayed unreachable
   2  bad arguments, unknown PR, or another pr-wait already watches this PR
 
 Events
@@ -27,7 +28,7 @@ Events
   - all checks finished on the head (one summary line)
   - a new comment, review, thread, or thread reply from someone other than the
     PR author or the gh user
-  - Greptile, Macroscope, or CodeRabbit finished on the head, or a Greptile or
+  - Greptile, Macroscope, Devin, or CodeRabbit finished on the head, or a Greptile or
     Macroscope summary changed after that
   - the base branch moved and the new commits touch files in this PR
   - merge state became BEHIND or DIRTY
@@ -59,8 +60,14 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, NoReturn
 
-GATING_BOTS = ("greptile", "macroscope")
+GATING_BOTS = ("greptile", "macroscope", "devin")
 ADVISORY_BOTS = ("coderabbit",)
+# Text that identifies a bot when its bare name is not enough. Devin is also a
+# person's name, so match only the bot's login and its check.
+BOT_ALIASES = {"devin": ("devin-ai-integration", "devin review")}
+# Devin's check passes even when it reviewed nothing, for example with
+# "Full review skipped: auto-review spend limit reached".
+REVIEW_SKIPPED = re.compile(r"review skipped", re.IGNORECASE)
 # CI and deploy bots report through checks. Their PR comments are status reports.
 STATUS_BOTS = ("github-actions", "vercel", "netlify", "railway", "cloudflare")
 STATE_DIR = Path.home() / ".local" / "state" / "pr-wait"
@@ -145,7 +152,10 @@ def gh_lines(args: list[str]) -> list[str]:
 def bot_name(text: str | None) -> str | None:
     """Which review bot a login or check name belongs to, if any."""
     lowered = (text or "").lower()
-    return next((bot for bot in GATING_BOTS + ADVISORY_BOTS if bot in lowered), None)
+    return next(
+        (bot for bot in GATING_BOTS + ADVISORY_BOTS if any(a in lowered for a in BOT_ALIASES.get(bot, (bot,)))),
+        None,
+    )
 
 
 def who(node: Json) -> tuple[str, bool]:
@@ -417,6 +427,8 @@ class Watcher:
         # summary names the head.
         bot_status: dict[str, str] = {}
         reviewed: list[str] = []
+        pending: list[str] = []
+        skipped: list[str] = []
         for bot in GATING_BOTS + ADVISORY_BOTS:
             own_checks = {name: c for name, c in checks.items() if bot_name(name) == bot}
             summaries = [c for c in comments if bot_name(who(c)[0]) == bot]
@@ -427,14 +439,22 @@ class Watcher:
             else:
                 done = on_head or any(short in s["body"] for s in summaries)
             seen = bool(own_checks or summaries or own_reviews)
+            skip = next((d for c in own_checks.values() if REVIEW_SKIPPED.search(d := c["description"] or "")), "")
             if bot in ADVISORY_BOTS and own_checks:
                 desc = next(iter(own_checks.values()))
                 bot_status[bot] = f"{bot} {desc['description'] or desc['bucket']} (advisory)"
+            elif done and skip:
+                bot_status[bot] = f"{bot} skipped its review"
             elif seen:
                 bot_status[bot] = f"{bot} {'done' if done else 'pending'}{' (advisory)' if bot in ADVISORY_BOTS else ''}"
             key = f"bot:{bot}:{head}"
             was_done = key in self.reported
-            if done:
+            if bot in GATING_BOTS and seen and not done:
+                pending.append(bot)
+            if done and skip and bot in GATING_BOTS:
+                skipped.append(f"{bot} did not review {short}: {skip}")
+                self.emit(key, skipped[-1])
+            elif done:
                 if bot in GATING_BOTS:
                     reviewed.append(bot)
                 failed = [name for name, c in own_checks.items() if c["bucket"] in FAILED]
@@ -486,7 +506,7 @@ class Watcher:
             if self.required
             else "",
             ", ".join(bot_status[b] for b in GATING_BOTS + ADVISORY_BOTS if b in bot_status)
-            or "no Greptile or Macroscope yet",
+            or "no Greptile, Macroscope, or Devin yet",
             f"{len(unresolved)} unresolved threads",
             f"merge state {merge_state}",
         ]
@@ -503,7 +523,11 @@ class Watcher:
             if green and self.until == "green":
                 self.reported.add(checks_key)
                 self.finish(0, [f"green on {short}: {summary}{self.behind(base, base_oid, head)}"])
-            # ready waits for Greptile or Macroscope, never for CodeRabbit.
+            # A skipped review never becomes a review, so waiting longer is no use.
+            if green and skipped and not reviewed and not pending:
+                self.reported.add(checks_key)
+                self.finish(1, [*skipped, f"green but unreviewed on {short}: {summary}{self.behind(base, base_oid, head)}"])
+            # ready waits for Greptile, Macroscope, or Devin, never for CodeRabbit.
             if green and reviewed:
                 if unresolved:
                     self.finish(1, [f"blocked by {len(unresolved)} unresolved threads on {short}: {' '.join(unresolved)}"])
