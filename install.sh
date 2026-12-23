@@ -1,49 +1,73 @@
 #!/usr/bin/env sh
 # Link every skill in this repo into ~/.agents/skills, then into each agent home.
+# Safe to rerun: it adds links for new skills, removes links for deleted ones, and
+# never replaces a folder or link it did not make.
 set -eu
 
-REPO=$(cd "$(dirname "$0")" && pwd)
+REPO=$(cd "$(dirname "$0")" && pwd -P)
 CANON="$HOME/.agents/skills"
-AGENTS="claude gemini cursor"
-CODEX_AGENTS="$HOME/.codex/AGENTS.md"
+# Codex is missing on purpose: it reads ~/.agents/skills itself.
+AGENTS=".claude .cursor .gemini .copilot .config/opencode .pi/agent"
+
+skipped=0
+
+# link <target> <link>
+link() {
+	if [ -L "$2" ] && [ "$(readlink "$2")" = "$1" ]; then
+		return
+	fi
+	if [ -e "$2" ] || [ -L "$2" ]; then
+		echo "SKIPPED $2: already exists and is not ours" >&2
+		skipped=1
+		return
+	fi
+	ln -s "$1" "$2"
+	echo "linked $2"
+}
+
+# unlink_ours <target> <link>
+unlink_ours() {
+	if [ -L "$2" ] && [ "$(readlink "$2")" = "$1" ]; then
+		rm "$2"
+		echo "removed $2"
+	fi
+}
+
+# .config/opencode -> ../../../.agents/skills
+canon_from() {
+	printf '%s/.agents/skills' "$(printf '%s/skills' "$1" | sed 's|[^/][^/]*|..|g')"
+}
+
+enabled() {
+	[ -f "$REPO/skills/$1/SKILL.md" ] && ! grep -qx "$1" "$REPO/unlinked.txt" 2>/dev/null
+}
 
 mkdir -p "$CANON"
 
-for src in "$REPO"/skills/*; do
-	[ -d "$src" ] || continue
+for src in "$REPO"/skills/*/; do
 	name=$(basename "$src")
-
-	# Canonical copy: absolute link into this checkout, so `git pull` updates every agent.
-	target="$CANON/$name"
-	if [ -d "$target" ] && [ ! -L "$target" ]; then
-		mv "$target" "$target.bak"
-		echo "moved existing $target aside to $target.bak"
-	fi
-	ln -sfn "$src" "$target"
-	echo "linked $target -> $src"
-
-	# Per-agent links, relative because the depth is always the same.
+	enabled "$name" || continue
+	link "$REPO/skills/$name" "$CANON/$name"
+	# If the name is taken by another skill, do not spread that one around.
+	[ "$(readlink "$CANON/$name" || true)" = "$REPO/skills/$name" ] || continue
 	for agent in $AGENTS; do
-		[ -d "$HOME/.$agent" ] || continue
-		mkdir -p "$HOME/.$agent/skills"
-		link="$HOME/.$agent/skills/$name"
-		if [ -d "$link" ] && [ ! -L "$link" ]; then
-			mv "$link" "$link.bak"
-			echo "moved existing $link aside to $link.bak"
-		fi
-		ln -sfn "../../.agents/skills/$name" "$link"
-		echo "linked $link"
+		[ -d "$HOME/$agent" ] || continue
+		mkdir -p "$HOME/$agent/skills"
+		link "$(canon_from "$agent")/$name" "$HOME/$agent/skills/$name"
 	done
 done
 
-# Codex has no skill directory, so point it at the canonical one.
-if [ -d "$HOME/.codex" ] && ! grep -q '<!-- skills -->' "$CODEX_AGENTS" 2>/dev/null; then
-	{
-		printf '\n<!-- skills -->\n'
-		printf 'Skills live in `~/.agents/skills/<name>/SKILL.md`. When the user types `/<name>` or names one, read that file and follow it.\n'
-		printf '<!-- skills -->\n'
-	} >>"$CODEX_AGENTS"
-	echo "added skills pointer to $CODEX_AGENTS"
-fi
+# Drop links to skills that were deleted, renamed, or listed in unlinked.txt.
+for canon in "$CANON"/*; do
+	[ -L "$canon" ] || continue
+	name=$(basename "$canon")
+	[ "$(readlink "$canon")" = "$REPO/skills/$name" ] || continue
+	enabled "$name" && continue
+	for agent in $AGENTS; do
+		unlink_ours "$(canon_from "$agent")/$name" "$HOME/$agent/skills/$name"
+	done
+	unlink_ours "$REPO/skills/$name" "$canon"
+done
 
-echo "done"
+[ "$skipped" = 0 ] || exit 1
+echo "all skills linked"
