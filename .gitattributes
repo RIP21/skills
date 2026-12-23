@@ -1,0 +1,4 @@
+# This repo has its own README; upstream edits to theirs never conflict with it.
+# update.sh supplies the "ours" merge driver.
+README.md merge=ours
+LICENSE merge=ours
