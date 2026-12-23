@@ -25,8 +25,6 @@ cd skills && ./install.sh
 
 Rerun `./install.sh` after you add, rename, or delete a skill. It never replaces a skill it did not link: it reports the name and exits 1.
 
-A skill named in `unlinked.txt` stays in the repo but is not installed.
-
 ## Update from upstream
 
 ```sh
@@ -34,13 +32,11 @@ A skill named in `unlinked.txt` stays in the repo but is not installed.
 git push
 ```
 
-It merges new tstack commits and links any new skills. Edits made here are kept. If upstream changed the same lines, git stops on the conflict for you to resolve.
+It merges new tstack commits and links any new skills. Edits made here are kept (list them with `git diff upstream/main -- skills`). If upstream changed the same lines, git stops on the conflict for you to resolve.
 
 Always merge upstream, never squash it: git needs the shared history to tell your edits from theirs.
 
 ## Skills
-
-### From tstack
 
 | Skill | Say | What it does |
 |---|---|---|
@@ -55,27 +51,9 @@ Always merge upstream, never squash it: git needs the shared history to tell you
 | `catch-up` | "catch up" | Gets you back into an old thread, or drops it if the work is obsolete. |
 | `leaving-pr-comments` | (automatic) | Formats comments an agent posts for you. |
 
-### babysit
-
-Not installed: listed in `unlinked.txt`, because `babysit-pr` covers the same job.
-
-Watch one PR until it merges. Each tick it reads three signals (conflicts with the target branch, the checks, the review comments), fixes what it can, pushes, and hands back only what genuinely needs you.
-
-It fixes and pushes rather than just reporting. Red CI gets diagnosed from `--log-failed` and fixed, a branch that has fallen behind target gets the target merged in, conflicts go through a conflict-resolution pass, and mechanical review feedback gets applied and the thread resolved. Design disagreements, questions aimed at you, and anything it would have to invent an answer to get escalated instead.
-
-Three details that matter more than they look:
-
-**Pacing is condition-driven.** 270 second ticks while something is in flight (checks running, a push just landed, a thread still open), dropping to 1800 once the PR is quiet and only waiting on a human, and escalating back up when a reviewer shows up. 270 rather than 300 because 300 is the usual prompt cache TTL, so a five minute sleep pays a full cache miss and buys nothing.
-
-**There is a ledger** at `.git/babysit-<pr>.json`. A long loop gets its context summarised, and without persisted state the agent re-argues threads it already closed and retries the same failing fix forever. `.git/` is untracked and per-checkout, so nothing leaks into the repo.
-
-**Two attempts per failing check, then it stops guessing.** A third failure of the same check means it does not understand the problem, and a loop that guesses at CI fixes every few minutes is worse than one that stops and tells you.
-
-Invoke it as `/babysit <pr>`. On Claude Code, wrap it in the loop skill (`/loop /babysit 123`) with no interval, which turns on dynamic pacing and lets the skill schedule its own wakeups; without that it falls back to a blocking sleep. Needs `git` and `gh`.
-
 ## Writing your own
 
-Add `skills/<name>/SKILL.md` and run `./install.sh`. Set `disable-model-invocation: true` for a skill that should only run when you type its name; it then costs zero context. Frontmatter keys other agents do not recognise are ignored, so a skill written for Claude Code works elsewhere as long as the body does not assume Claude-only tools. Where a skill needs a host capability, branch on it and give the fallback, the way babysit does for sleeping and notifying.
+Add `skills/<name>/SKILL.md` and run `./install.sh`. Set `disable-model-invocation: true` for a skill that should only run when you type its name; it then costs zero context. Frontmatter keys other agents do not recognise are ignored, so a skill written for Claude Code works elsewhere as long as the body does not assume Claude-only tools. Where a skill needs a host capability, branch on it and give the fallback, the way `babysit-pr` does for waiting.
 
 ## License
 

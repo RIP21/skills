@@ -38,15 +38,15 @@ canon_from() {
 	printf '%s/.agents/skills' "$(printf '%s/skills' "$1" | sed 's|[^/][^/]*|..|g')"
 }
 
-enabled() {
-	[ -f "$REPO/skills/$1/SKILL.md" ] && ! grep -qx "$1" "$REPO/unlinked.txt" 2>/dev/null
+exists() {
+	[ -f "$REPO/skills/$1/SKILL.md" ]
 }
 
 mkdir -p "$CANON"
 
 for src in "$REPO"/skills/*/; do
 	name=$(basename "$src")
-	enabled "$name" || continue
+	exists "$name" || continue
 	link "$REPO/skills/$name" "$CANON/$name"
 	# If the name is taken by another skill, do not spread that one around.
 	[ "$(readlink "$CANON/$name" || true)" = "$REPO/skills/$name" ] || continue
@@ -57,12 +57,12 @@ for src in "$REPO"/skills/*/; do
 	done
 done
 
-# Drop links to skills that were deleted, renamed, or listed in unlinked.txt.
+# Drop links to skills that were deleted or renamed.
 for canon in "$CANON"/*; do
 	[ -L "$canon" ] || continue
 	name=$(basename "$canon")
 	[ "$(readlink "$canon")" = "$REPO/skills/$name" ] || continue
-	enabled "$name" && continue
+	exists "$name" && continue
 	for agent in $AGENTS; do
 		unlink_ours "$(canon_from "$agent")/$name" "$HOME/$agent/skills/$name"
 	done
